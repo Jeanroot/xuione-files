@@ -1,8 +1,9 @@
 #!/bin/bash
 # ==============================================================================
-# ⚡ Instalador Definitivo XUI One 1.5.12 (Ubuntu 20.04 / 22.04 / 24.04 / 26.04 x86_64)
+# ⚡ Instalador Definitivo XUI One 1.5.12 (Híbrido: Nativo 20.04 / Docker 22-26)
 # ==============================================================================
 
+set -e
 clear
 echo "=========================================================="
 echo " ⚡ INICIANDO INSTALAÇÃO AUTOMÁTICA XUI ONE 1.5.12        "
@@ -18,64 +19,42 @@ if [ "$ARCH" != "x86_64" ]; then
     exit 1
 fi
 
-URL_XUI="https://github.com/Jeanroot/xuione-files/releases/download/v1.5.12/xui.tar.gz"
-URL_CRACK="https://github.com/Jeanroot/xuione-files/releases/download/v1.5.12/xui_crack.tar.gz"
-URL_LIBSSL="https://github.com/Jeanroot/xuione-files/releases/download/v1.5.12/libssl1.1_1.1.1f-1ubuntu2_amd64.deb"
-URL_DB=""
-
+export URL_XUI="https://github.com/Jeanroot/xuione-files/releases/download/v1.5.12/xui.tar.gz"
+export URL_CRACK="https://github.com/Jeanroot/xuione-files/releases/download/v1.5.12/xui_crack.tar.gz"
+export URL_LIBSSL="https://github.com/Jeanroot/xuione-files/releases/download/v1.5.12/libssl1.1_1.1.1f-1ubuntu2_amd64.deb"
+export URL_DB=""
 export DEBIAN_FRONTEND=noninteractive
 
-MIRRORS=(
-    "http://de.archive.ubuntu.com/ubuntu"
-    "http://archive.ubuntu.com/ubuntu"
-    "http://security.ubuntu.com/ubuntu"
-)
+# ==============================================================================
+# GERA O SCRIPT INTERNO DE INSTALAÇÃO NATIVA (UBUNTU 20.04)
+# ==============================================================================
+cat << 'INNER_SCRIPT' > /tmp/xui_inner_install.sh
+#!/bin/bash
+export DEBIAN_FRONTEND=noninteractive
 
-baixar_deb() {
-    local section="$1"
-    local subpath="$2"
-    local regex="$3"
-    local out="$4"
-    for m in "${MIRRORS[@]}"; do
-        local url="$m/pool/$section/$subpath/"
-        local pkg
-        pkg=$(curl -4 -sL "$url" | grep -oE "$regex" | sort -V | tail -n 1)
-        if [ -n "$pkg" ]; then
-            if curl -4 -fsSL "$url$pkg" -o "$out" && [ -s "$out" ]; then
-                return 0
-            fi
-        fi
-    done
-    return 1
-}
+IS_DOCKER=0
+[ -f /.dockerenv ] && IS_DOCKER=1
 
-echo "[1/8] Limpando conflitos de porta 80 e instalando pacotes..."
+echo "[1/7] Instalando dependências do Ubuntu 20.04..."
 rm -f /var/lib/dpkg/lock-frontend /var/cache/apt/archives/lock /var/lib/dpkg/lock /var/lib/apt/lists/lock
-systemctl stop apache2 2>/dev/null || true
-systemctl disable apache2 2>/dev/null || true
-apt-get remove --purge -y apache2 apache2-bin apache2-utils mysql-server >/dev/null 2>&1 || true
-apt-get update -y
+if [ "$IS_DOCKER" -eq 0 ]; then
+    systemctl stop apache2 2>/dev/null || true
+    systemctl disable apache2 2>/dev/null || true
+    apt-get remove --purge -y apache2 apache2-bin apache2-utils mysql-server >/dev/null 2>&1 || true
+fi
 
-for pkg in cpufrequtils iproute2 python3 python3-dev python-is-python3 net-tools dirmngr gpg-agent software-properties-common libmaxminddb0 libmaxminddb-dev mmdb-bin libcurl4 libxslt1-dev libonig-dev e2fsprogs wget curl mariadb-server sysstat alsa-utils v4l-utils certbot iptables-persistent libjpeg-dev libpng-dev xz-utils zip unzip ufw iptables libmcrypt4; do
+apt-get update -y >/dev/null 2>&1
+for pkg in sudo procps psmisc cron tzdata ca-certificates file cpufrequtils iproute2 python3 python3-dev python-is-python3 net-tools dirmngr gpg-agent software-properties-common libmaxminddb0 libmaxminddb-dev mmdb-bin libcurl4 libxslt1-dev libonig-dev e2fsprogs wget curl mariadb-server sysstat alsa-utils v4l-utils certbot libjpeg-dev libpng-dev xz-utils zip unzip iptables libmcrypt4; do
     apt-get install -yq "$pkg" >/dev/null 2>&1 || true
 done
 
-echo "[2/8] Instalando libssl1.1 e bibliotecas de compatibilidade (Ubuntu 24.04/26.04)..."
-if [ -n "$URL_LIBSSL" ]; then
-    wget -q "$URL_LIBSSL" -O /tmp/libssl1.1.deb
-    if [ -s "/tmp/libssl1.1.deb" ]; then
-        dpkg -i /tmp/libssl1.1.deb >/dev/null 2>&1 || apt-get install -f -y >/dev/null 2>&1
-    fi
-    rm -f /tmp/libssl1.1.deb
-fi
-
-echo "[3/8] Criando usuário xui e baixando xui.tar.gz..."
+echo "[2/7] Criando usuário xui e baixando xui.tar.gz..."
 if ! id -u xui >/dev/null 2>&1; then
     adduser --system --shell /bin/false --group --disabled-login xui >/dev/null 2>&1
 fi
 mkdir -p /home/xui /etc/mysql
 
-wget --show-progress -q "$URL_XUI" -O /tmp/xui.tar.gz
+wget -q "$URL_XUI" -O /tmp/xui.tar.gz
 if [ ! -s "/tmp/xui.tar.gz" ]; then
     echo "❌ Falha ao baixar xui.tar.gz. Verifique a URL da Release no GitHub."
     exit 1
@@ -88,49 +67,6 @@ if [ ! -f "/home/xui/status" ]; then
     exit 1
 fi
 
-echo "[4/8] Validando PHP 7.4 (libxml2, libicu, libmcrypt) e NGINX..."
-mkdir -p /tmp/xui_libs
-if ! /home/xui/bin/php/bin/php -v >/dev/null 2>&1; then
-    if baixar_deb "main" "libx/libxml2" 'libxml2_2\.9\.[^"<> ]*_amd64\.deb' /tmp/xui_libs/libxml2.deb; then
-        dpkg-deb -x /tmp/xui_libs/libxml2.deb /tmp/xui_libs/ext_xml
-        find /tmp/xui_libs/ext_xml -name "libxml2.so.2*" -exec cp -a {} /usr/lib/x86_64-linux-gnu/ \;
-        ldconfig
-    fi
-    ICU_VER=$(ldd /usr/lib/x86_64-linux-gnu/libxml2.so.2 2>/dev/null | grep "not found" | grep -oE 'libicuuc\.so\.[0-9]+' | awk -F. '{print $3}' | head -n 1)
-    if [ -n "$ICU_VER" ]; then
-        if baixar_deb "main" "i/icu" "libicu${ICU_VER}_[^\"<> ]*_amd64\.deb" /tmp/xui_libs/libicu.deb; then
-            dpkg-deb -x /tmp/xui_libs/libicu.deb /tmp/xui_libs/ext_icu
-            find /tmp/xui_libs/ext_icu -name "libicu*.so.${ICU_VER}*" -exec cp -a {} /usr/lib/x86_64-linux-gnu/ \;
-            ldconfig
-        fi
-    fi
-fi
-
-if ! ldconfig -p | grep -q "libmcrypt.so.4"; then
-    if baixar_deb "universe" "libm/libmcrypt" 'libmcrypt4_[^"<> ]*_amd64\.deb' /tmp/xui_libs/libmcrypt4.deb; then
-        dpkg-deb -x /tmp/xui_libs/libmcrypt4.deb /tmp/xui_libs/ext_mcrypt
-        find /tmp/xui_libs/ext_mcrypt -name "libmcrypt.so.4*" -exec cp -a {} /usr/lib/x86_64-linux-gnu/ \;
-        ldconfig
-    fi
-fi
-rm -rf /tmp/xui_libs
-
-if ! /home/xui/bin/nginx/sbin/nginx -t >/dev/null 2>&1; then
-    apt-get install -yq nginx-extras >/dev/null 2>&1
-    systemctl stop nginx 2>/dev/null || true
-    systemctl disable nginx 2>/dev/null || true
-    mv /home/xui/bin/nginx/sbin/nginx /home/xui/bin/nginx/sbin/nginx.bak
-    cat << 'NGINXWRAP' > /home/xui/bin/nginx/sbin/nginx
-#!/bin/bash
-if [[ "$*" == *"-c "* ]]; then
-    exec /usr/sbin/nginx -p /home/xui/bin/nginx/ "$@"
-else
-    exec /usr/sbin/nginx -p /home/xui/bin/nginx/ -c /home/xui/bin/nginx/conf/nginx.conf "$@"
-fi
-NGINXWRAP
-    chmod +x /home/xui/bin/nginx/sbin/nginx
-fi
-
 NGINX_CONF="/home/xui/bin/nginx/conf/nginx.conf"
 if [ -f "$NGINX_CONF" ]; then
     if grep -qE '^\s*user\s+' "$NGINX_CONF"; then
@@ -140,16 +76,11 @@ if [ -f "$NGINX_CONF" ]; then
     fi
 fi
 
-echo "[5/8] Liberando AppArmor e inicializando MariaDB..."
-systemctl stop mariadb 2>/dev/null || true
-if command -v apparmor_parser >/dev/null 2>&1; then
-    mkdir -p /etc/apparmor.d/disable
-    for prof in /etc/apparmor.d/*mariadb* /etc/apparmor.d/*mysql*; do
-        [ -f "$prof" ] || continue
-        ln -sf "$prof" /etc/apparmor.d/disable/ 2>/dev/null || true
-        apparmor_parser -R "$prof" 2>/dev/null || true
-    done
-    systemctl reload apparmor 2>/dev/null || true
+echo "[3/7] Configurando e iniciando MariaDB..."
+if [ "$IS_DOCKER" -eq 0 ]; then
+    systemctl stop mariadb 2>/dev/null || true
+else
+    service mysql stop 2>/dev/null || service mariadb stop 2>/dev/null || true
 fi
 
 id -u mysql >/dev/null 2>&1 || useradd -r -s /bin/false mysql
@@ -203,10 +134,14 @@ quote-names
 max_allowed_packet      = 64M
 MYCNF
 
-systemctl restart mariadb
-systemctl enable mariadb >/dev/null 2>&1 || true
+if [ "$IS_DOCKER" -eq 0 ]; then
+    systemctl restart mariadb
+    systemctl enable mariadb >/dev/null 2>&1 || true
+else
+    service mysql start >/dev/null 2>&1 || service mariadb start >/dev/null 2>&1
+fi
 
-echo "[6/8] Configurando banco xui, Redis, Sysctl, Systemd e código Admin..."
+echo "[4/7] Configurando banco xui, Redis e código Admin..."
 python3 - << 'PY_FULL'
 import os, random, socket, io
 
@@ -227,60 +162,21 @@ def get_ip():
 rUsername = gen(32)
 rPassword = gen(32)
 
-os.system('mariadb -u root -e "DROP DATABASE IF EXISTS xui; CREATE DATABASE xui;"')
-os.system('mariadb -u root -e "DROP DATABASE IF EXISTS xui_migrate; CREATE DATABASE xui_migrate;"')
+os.system('mysql -u root -e "DROP DATABASE IF EXISTS xui; CREATE DATABASE xui;"')
+os.system('mysql -u root -e "DROP DATABASE IF EXISTS xui_migrate; CREATE DATABASE xui_migrate;"')
 if os.path.exists("/home/xui/bin/install/database.sql"):
-    os.system('mariadb -u root xui < "/home/xui/bin/install/database.sql"')
+    os.system('mysql -u root xui < "/home/xui/bin/install/database.sql"')
 
 for host in ["localhost", "127.0.0.1"]:
-    os.system(f'mariadb -u root -e "DROP USER IF EXISTS \'{rUsername}\'@\'{host}\'; CREATE USER \'{rUsername}\'@\'{host}\' IDENTIFIED BY \'{rPassword}\';"')
-    os.system(f'mariadb -u root -e "GRANT ALL PRIVILEGES ON xui.* TO \'{rUsername}\'@\'{host}\' WITH GRANT OPTION;"')
-    os.system(f'mariadb -u root -e "GRANT ALL PRIVILEGES ON xui_migrate.* TO \'{rUsername}\'@\'{host}\';"')
-    os.system(f'mariadb -u root -e "GRANT ALL PRIVILEGES ON mysql.* TO \'{rUsername}\'@\'{host}\';"')
-os.system('mariadb -u root -e "FLUSH PRIVILEGES;"')
+    os.system(f'mysql -u root -e "DROP USER IF EXISTS \'{rUsername}\'@\'{host}\'; CREATE USER \'{rUsername}\'@\'{host}\' IDENTIFIED BY \'{rPassword}\';"')
+    os.system(f'mysql -u root -e "GRANT ALL PRIVILEGES ON xui.* TO \'{rUsername}\'@\'{host}\' WITH GRANT OPTION;"')
+    os.system(f'mysql -u root -e "GRANT ALL PRIVILEGES ON xui_migrate.* TO \'{rUsername}\'@\'{host}\';"')
+    os.system(f'mysql -u root -e "GRANT ALL PRIVILEGES ON mysql.* TO \'{rUsername}\'@\'{host}\';"')
+os.system('mysql -u root -e "FLUSH PRIVILEGES;"')
 
 os.makedirs("/home/xui/config", exist_ok=True)
 with io.open("/home/xui/config/config.ini", "w", encoding="utf-8") as f:
     f.write(f'[XUI]\nhostname    =   "127.0.0.1"\ndatabase    =   "xui"\nport        =   3306\nserver_id   =   1\nlicense     =   "cracked"\n\n[Encrypted]\nusername    =   "{rUsername}"\npassword    =   "{rPassword}"\n')
-
-if "/home/xui/" not in open("/etc/fstab").read():
-    with io.open("/etc/fstab", "a", encoding="utf-8") as f:
-        f.write("\ntmpfs /home/xui/content/streams tmpfs defaults,noatime,nosuid,nodev,noexec,mode=1777,size=90% 0 0\ntmpfs /home/xui/tmp tmpfs defaults,noatime,nosuid,nodev,noexec,mode=1777,size=6G 0 0\n")
-
-rSystemd = '''[Unit]
-SourcePath=/home/xui/service
-Description=XUI.one Service
-After=network.target mariadb.service
-StartLimitIntervalSec=0
-
-[Service]
-Type=simple
-User=root
-Restart=always
-RestartSec=1
-ExecStart=/bin/bash /home/xui/service start
-ExecStartPost=/bin/bash -c 'sleep 3; ss -tulpn | grep -qE ":80\\b" || /home/xui/bin/nginx/sbin/nginx; find /home/xui -name "*.sock" -exec chmod 666 {} + 2>/dev/null || true'
-ExecRestart=/bin/bash /home/xui/service restart
-ExecStop=/bin/bash /home/xui/service stop
-
-[Install]
-WantedBy=multi-user.target
-'''
-with io.open("/etc/systemd/system/xuione.service", "w", encoding="utf-8") as f:
-    f.write(rSystemd)
-os.system("chmod +x /etc/systemd/system/xuione.service && systemctl daemon-reload && systemctl enable xuione >/dev/null 2>&1")
-
-rSysCtl = '''# XUI.one
-net.ipv4.tcp_congestion_control = bbr
-net.core.default_qdisc = fq
-net.core.somaxconn = 1000000
-net.core.netdev_max_backlog = 250000
-fs.file-max=20970800
-'''
-with io.open("/etc/sysctl.conf", "w", encoding="utf-8") as f:
-    f.write(rSysCtl)
-os.system("sysctl -p >/dev/null 2>&1 || true")
-open("/home/xui/config/sysctl.on", "w").close()
 
 os.makedirs("/home/xui/bin/redis", exist_ok=True)
 if not os.path.exists("/home/xui/bin/redis/redis.conf"):
@@ -299,7 +195,7 @@ for fn in os.listdir(rCodeDir):
 
 if not rHasAdmin:
     rCode = gen(8)
-    os.system(f'mariadb -u root -e "USE xui; INSERT INTO access_codes(code, type, enabled, groups) VALUES(\'{rCode}\', 0, 1, \'[1]\');"')
+    os.system(f'mysql -u root -e "USE xui; INSERT INTO access_codes(code, type, enabled, groups) VALUES(\'{rCode}\', 0, 1, \'[1]\');"')
     if os.path.exists(rCodeDir + "template"):
         tpl = open(rCodeDir + "template").read()
         tpl = tpl.replace("#WHITELIST#", "").replace("#TYPE#", "admin").replace("#CODE#", rCode).replace("#BURST#", "500")
@@ -316,7 +212,7 @@ with io.open("/root/credentials.txt", "w", encoding="utf-8") as f:
     f.write(f"MySQL Password: {rPassword}\n")
 PY_FULL
 
-echo "[7/8] Importando banco opcional (se informado) e aplicando xui_crack..."
+echo "[5/7] Importando banco opcional (se informado) e aplicando xui_crack..."
 if [ -n "$URL_DB" ]; then
     wget -q "$URL_DB" -O /tmp/xui_db_download
     if [ -s "/tmp/xui_db_download" ]; then
@@ -324,10 +220,10 @@ if [ -n "$URL_DB" ]; then
             mkdir -p /tmp/xui_db_ext
             unzip -oq /tmp/xui_db_download -d /tmp/xui_db_ext
             SQL_FILE=$(find /tmp/xui_db_ext -name "*.sql" | head -n 1)
-            [ -n "$SQL_FILE" ] && mariadb -u root xui < "$SQL_FILE"
+            [ -n "$SQL_FILE" ] && mysql -u root xui < "$SQL_FILE"
             rm -rf /tmp/xui_db_ext
         else
-            mariadb -u root xui < /tmp/xui_db_download
+            mysql -u root xui < /tmp/xui_db_download
         fi
     fi
     rm -f /tmp/xui_db_download
@@ -350,7 +246,6 @@ if [ -n "$URL_CRACK" ]; then
     rm -rf /tmp/xui_crack /tmp/xui_crack.tar.gz
 fi
 
-# Corrige xui.so caso o xui_crack grave na pasta 20170718 em vez da 20190902 (PHP 7.4)
 SO_NEW="/home/xui/bin/php/lib/php/extensions/no-debug-non-zts-20170718/xui.so"
 SO_ACT="/home/xui/bin/php/lib/php/extensions/no-debug-non-zts-20190902/xui.so"
 if [ -f "$SO_NEW" ] && [ -d "/home/xui/bin/php/lib/php/extensions/no-debug-non-zts-20190902" ]; then
@@ -362,21 +257,155 @@ if [ -f "$SO_NEW" ] && [ -d "/home/xui/bin/php/lib/php/extensions/no-debug-non-z
         chmod 550 "$SO_ACT"
     fi
 fi
-echo "[8/8] Montando RAM Disk, ajustando permissões e iniciando serviços..."
-mount -a 2>/dev/null || true
-iptables -F 2>/dev/null || true
-iptables -X 2>/dev/null || true
-mkdir -p /home/xui/bin/php/sockets /home/xui/bin/nginx/logs /home/xui/tmp
+
+echo "[6/7] Ajustando permissões e configurando auto-start..."
+mkdir -p /home/xui/bin/php/sockets /home/xui/bin/nginx/logs /home/xui/tmp /home/xui/content/streams
 chown -R xui:xui /home/xui
 rm -f /home/xui/config/credentials
 
-systemctl restart xuione
-sleep 4
+if [ "$IS_DOCKER" -eq 0 ]; then
+    if ! grep -q "/home/xui/content/streams" /etc/fstab; then
+        cat << 'FSTAB' >> /etc/fstab
+
+tmpfs /home/xui/content/streams tmpfs defaults,noatime,nosuid,nodev,noexec,mode=1777,size=90% 0 0
+tmpfs /home/xui/tmp tmpfs defaults,noatime,nosuid,nodev,noexec,mode=1777,size=6G 0 0
+FSTAB
+    fi
+    mount -a 2>/dev/null || true
+
+    cat << 'SYSCTL' > /etc/sysctl.conf
+# XUI.one
+net.ipv4.tcp_congestion_control = bbr
+net.core.default_qdisc = fq
+net.core.somaxconn = 1000000
+net.core.netdev_max_backlog = 250000
+fs.file-max=20970800
+SYSCTL
+    sysctl -p >/dev/null 2>&1 || true
+    touch /home/xui/config/sysctl.on
+
+    cat << 'SYSTEMD' > /etc/systemd/system/xuione.service
+[Unit]
+SourcePath=/home/xui/service
+Description=XUI.one Service
+After=network.target mariadb.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=root
+Restart=always
+RestartSec=1
+ExecStart=/bin/bash /home/xui/service start
+ExecStartPost=/bin/bash -c 'sleep 3; ss -tulpn | grep -qE ":80\b" || /home/xui/bin/nginx/sbin/nginx; find /home/xui -name "*.sock" -exec chmod 666 {} + 2>/dev/null || true'
+ExecRestart=/bin/bash /home/xui/service restart
+ExecStop=/bin/bash /home/xui/service stop
+
+[Install]
+WantedBy=multi-user.target
+SYSTEMD
+    chmod +x /etc/systemd/system/xuione.service
+    systemctl daemon-reload
+    systemctl enable xuione >/dev/null 2>&1
+    systemctl restart xuione
+else
+    # Entrypoint para auto-start dentro do container Docker (Ubuntu 20.04)
+    cat << 'ENTRY' > /usr/local/bin/xui-entrypoint.sh
+#!/bin/bash
+mkdir -p /run/mysqld /home/xui/bin/php/sockets /home/xui/bin/nginx/logs /home/xui/tmp /home/xui/content/streams
+chown -R mysql:mysql /run/mysqld /var/lib/mysql
+chown -R xui:xui /home/xui/content/streams /home/xui/tmp /home/xui/bin/php/sockets /home/xui/bin/nginx/logs
+service mysql start >/dev/null 2>&1 || service mariadb start >/dev/null 2>&1
+service cron start >/dev/null 2>&1 || true
+/bin/bash /home/xui/service start &
+sleep 5
 /home/xui/bin/php/bin/php /home/xui/includes/cli/startup.php >/dev/null 2>&1 || true
 if ! ss -tulpn | grep -qE ":80\b"; then
     /home/xui/bin/nginx/sbin/nginx 2>/dev/null || true
 fi
 find /home/xui -name "*.sock" -exec chmod 666 {} + 2>/dev/null || true
+tail -f /dev/null
+ENTRY
+    chmod +x /usr/local/bin/xui-entrypoint.sh
+
+    echo "[7/7] Iniciando serviços do XUI One no ambiente Ubuntu 20.04..."
+    /bin/bash /home/xui/service start >/dev/null 2>&1 &
+fi
+
+sleep 5
+/home/xui/bin/php/bin/php /home/xui/includes/cli/startup.php >/dev/null 2>&1 || true
+if ! ss -tulpn | grep -qE ":80\b"; then
+    /home/xui/bin/nginx/sbin/nginx 2>/dev/null || true
+fi
+find /home/xui -name "*.sock" -exec chmod 666 {} + 2>/dev/null || true
+INNER_SCRIPT
+
+chmod +x /tmp/xui_inner_install.sh
+
+# ==============================================================================
+# DECISÃO: NATIVO (UBUNTU 20.04) OU CONTAINER UBUNTU 20.04 (22.04 / 24.04 / 26.04)
+# ==============================================================================
+if [ "$OS" = "ubuntu" ] && [ "$VER" = "20.04" ]; then
+    echo "▶ Modo Nativo (Ubuntu 20.04) selecionado."
+    bash /tmp/xui_inner_install.sh
+    rm -f /tmp/xui_inner_install.sh
+else
+    echo "▶ Ubuntu $VER detectado: instalando XUI One em ambiente Ubuntu 20.04 isolado (Docker)..."
+    echo "  (Garante 100% de compatibilidade com canais LIVE, FFmpeg 4.x e monitor.php)"
+
+    # Libera portas 80 e 3306 no host
+    for svc in apache2 nginx mariadb mysql xuione; do
+        systemctl stop "$svc" 2>/dev/null || true
+        systemctl disable "$svc" 2>/dev/null || true
+    done
+
+    # Aplica tuning de rede no kernel do host
+    cat << 'SYSCTL_HOST' > /etc/sysctl.conf
+# XUI.one Host Tuning
+net.ipv4.tcp_congestion_control = bbr
+net.core.default_qdisc = fq
+net.core.somaxconn = 1000000
+net.core.netdev_max_backlog = 250000
+fs.file-max=20970800
+SYSCTL_HOST
+    sysctl -p >/dev/null 2>&1 || true
+
+    # Instala Docker se não existir
+    if ! command -v docker >/dev/null 2>&1; then
+        echo "▶ Instalando Docker..."
+        apt-get update -y >/dev/null 2>&1
+        apt-get install -yq docker.io curl >/dev/null 2>&1 || curl -fsSL https://get.docker.com | sh >/dev/null 2>&1
+        systemctl enable docker >/dev/null 2>&1
+        systemctl start docker
+    fi
+
+    # Remove instalação anterior do container se existir
+    docker rm -f xuione >/dev/null 2>&1 || true
+
+    echo "▶ Baixando imagem oficial Ubuntu 20.04 e criando container xuione..."
+    docker pull ubuntu:20.04 >/dev/null
+    docker run -d \
+        --name xuione \
+        --restart always \
+        --network host \
+        --tmpfs /home/xui/content/streams:rw,noatime,nosuid,nodev,noexec,mode=1777 \
+        --tmpfs /home/xui/tmp:rw,noatime,nosuid,nodev,noexec,mode=1777,size=6g \
+        ubuntu:20.04 \
+        /bin/bash -c "if [ -x /usr/local/bin/xui-entrypoint.sh ]; then exec /usr/local/bin/xui-entrypoint.sh; else tail -f /dev/null; fi" >/dev/null
+
+    docker cp /tmp/xui_inner_install.sh xuione:/tmp/xui_inner_install.sh
+    rm -f /tmp/xui_inner_install.sh
+
+    docker exec \
+        -e URL_XUI="$URL_XUI" \
+        -e URL_CRACK="$URL_CRACK" \
+        -e URL_LIBSSL="$URL_LIBSSL" \
+        -e URL_DB="$URL_DB" \
+        xuione bash /tmp/xui_inner_install.sh
+
+    docker exec xuione rm -f /tmp/xui_inner_install.sh
+    docker cp xuione:/root/credentials.txt /root/credentials.txt
+fi
 
 echo ""
 echo "=========================================================="
@@ -384,5 +413,5 @@ echo " ✅ INSTALAÇÃO DO XUI ONE CONCLUÍDA COM SUCESSO!          "
 echo "=========================================================="
 cat /root/credentials.txt
 echo "----------------------------------------------------------"
-ss -tulpn | grep -E ":80\b|:3306\b"
+ss -tulpn | grep -E ":80\b|:3306\b" || true
 echo "=========================================================="
