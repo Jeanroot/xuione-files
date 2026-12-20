@@ -350,6 +350,18 @@ if [ -n "$URL_CRACK" ]; then
     rm -rf /tmp/xui_crack /tmp/xui_crack.tar.gz
 fi
 
+# Corrige xui.so caso o xui_crack grave na pasta 20170718 em vez da 20190902 (PHP 7.4)
+SO_NEW="/home/xui/bin/php/lib/php/extensions/no-debug-non-zts-20170718/xui.so"
+SO_ACT="/home/xui/bin/php/lib/php/extensions/no-debug-non-zts-20190902/xui.so"
+if [ -f "$SO_NEW" ] && [ -d "/home/xui/bin/php/lib/php/extensions/no-debug-non-zts-20190902" ]; then
+    if [ "$(/home/xui/bin/php/bin/php -n -d "extension=${SO_NEW}" -r 'echo extension_loaded("xui") ? "XUI_OK" : "FAIL";' 2>/dev/null)" = "XUI_OK" ]; then
+        [ -f "$SO_ACT" ] && [ ! -f "${SO_ACT}.orig" ] && cp -a "$SO_ACT" "${SO_ACT}.orig"
+        rm -f "$SO_ACT"
+        cp -f "$SO_NEW" "$SO_ACT"
+        chown xui:xui "$SO_ACT"
+        chmod 550 "$SO_ACT"
+    fi
+fi
 echo "[8/8] Montando RAM Disk, ajustando permissões e iniciando serviços..."
 mount -a 2>/dev/null || true
 iptables -F 2>/dev/null || true
