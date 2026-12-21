@@ -30,12 +30,13 @@ export DEBIAN_FRONTEND=noninteractive
 # ==============================================================================
 cat << 'INNER_SCRIPT' > /tmp/xui_inner_install.sh
 #!/bin/bash
+set -e
 export DEBIAN_FRONTEND=noninteractive
 
 IS_DOCKER=0
 [ -f /.dockerenv ] && IS_DOCKER=1
 
-echo "[1/7] Instalando dependências do Ubuntu 20.04..."
+echo "[1/7] Instalando dependências do Ubuntu 20.04 (incluindo libs PHP-FPM e SSH2)..."
 rm -f /var/lib/dpkg/lock-frontend /var/cache/apt/archives/lock /var/lib/dpkg/lock /var/lib/apt/lists/lock
 if [ "$IS_DOCKER" -eq 0 ]; then
     systemctl stop apache2 2>/dev/null || true
@@ -44,7 +45,14 @@ if [ "$IS_DOCKER" -eq 0 ]; then
 fi
 
 apt-get update -y >/dev/null 2>&1
-for pkg in sudo procps psmisc cron tzdata ca-certificates file cpufrequtils iproute2 python3 python3-dev python-is-python3 net-tools dirmngr gpg-agent software-properties-common libmaxminddb0 libmaxminddb-dev mmdb-bin libcurl4 libxslt1-dev libonig-dev e2fsprogs wget curl mariadb-server sysstat alsa-utils v4l-utils certbot libjpeg-dev libpng-dev xz-utils zip unzip iptables libmcrypt4; do
+for pkg in \
+    sudo procps psmisc cron tzdata ca-certificates file cpufrequtils iproute2 \
+    python3 python3-dev python-is-python3 net-tools dirmngr gpg-agent \
+    software-properties-common libmaxminddb0 libmaxminddb-dev mmdb-bin \
+    libcurl4 libxslt1-dev libonig-dev libonig5 e2fsprogs wget curl mariadb-server \
+    sysstat alsa-utils v4l-utils certbot libjpeg-dev libjpeg8 libpng-dev libpng16-16 \
+    libfreetype6 libzip5 libwebp6 libxpm4 libxml2 libicu66 libssl1.1 libssh2-1 \
+    xz-utils zip unzip iptables libmcrypt4; do
     apt-get install -yq "$pkg" >/dev/null 2>&1 || true
 done
 
@@ -213,6 +221,22 @@ with io.open("/root/credentials.txt", "w", encoding="utf-8") as f:
 PY_FULL
 
 echo "[5/7] Importando banco opcional (se informado) e aplicando xui_crack..."
+sanitize_and_import_sql() {
+    local sql_file="$1"
+    sed -i \
+        -e '/enable the sandbox mode/d' \
+        -e 's/utf8mb3_uca1400_ai_ci/utf8_general_ci/g' \
+        -e 's/utf8mb4_uca1400_ai_ci/utf8mb4_general_ci/g' \
+        -e 's/utf8mb4_0900_ai_ci/utf8mb4_general_ci/g' \
+        -e 's/utf8mb3_general_ci/utf8_general_ci/g' \
+        -e 's/utf8mb3_unicode_ci/utf8_unicode_ci/g' \
+        -e 's/CHARSET=utf8mb3/CHARSET=utf8/g' \
+        -e 's/CHARACTER SET utf8mb3/CHARACTER SET utf8/g' \
+        "$sql_file"
+    mysql -u root -e "DROP DATABASE IF EXISTS xui; CREATE DATABASE xui;"
+    mysql -u root xui < "$sql_file"
+}
+
 if [ -n "$URL_DB" ]; then
     wget -q "$URL_DB" -O /tmp/xui_db_download
     if [ -s "/tmp/xui_db_download" ]; then
@@ -220,10 +244,10 @@ if [ -n "$URL_DB" ]; then
             mkdir -p /tmp/xui_db_ext
             unzip -oq /tmp/xui_db_download -d /tmp/xui_db_ext
             SQL_FILE=$(find /tmp/xui_db_ext -name "*.sql" | head -n 1)
-            [ -n "$SQL_FILE" ] && mysql -u root xui < "$SQL_FILE"
+            [ -n "$SQL_FILE" ] && sanitize_and_import_sql "$SQL_FILE"
             rm -rf /tmp/xui_db_ext
         else
-            mysql -u root xui < /tmp/xui_db_download
+            sanitize_and_import_sql /tmp/xui_db_download
         fi
     fi
     rm -f /tmp/xui_db_download
@@ -329,6 +353,7 @@ ENTRY
     chmod +x /usr/local/bin/xui-entrypoint.sh
 
     echo "[7/7] Iniciando serviços do XUI One no ambiente Ubuntu 20.04..."
+    service cron start >/dev/null 2>&1 || true
     /bin/bash /home/xui/service start >/dev/null 2>&1 &
 fi
 
@@ -353,13 +378,11 @@ else
     echo "▶ Ubuntu $VER detectado: instalando XUI One em ambiente Ubuntu 20.04 isolado (Docker)..."
     echo "  (Garante 100% de compatibilidade com canais LIVE, FFmpeg 4.x e monitor.php)"
 
-    # Libera portas 80 e 3306 no host
     for svc in apache2 nginx mariadb mysql xuione; do
         systemctl stop "$svc" 2>/dev/null || true
         systemctl disable "$svc" 2>/dev/null || true
     done
 
-    # Aplica tuning de rede no kernel do host
     cat << 'SYSCTL_HOST' > /etc/sysctl.conf
 # XUI.one Host Tuning
 net.ipv4.tcp_congestion_control = bbr
@@ -370,7 +393,6 @@ fs.file-max=20970800
 SYSCTL_HOST
     sysctl -p >/dev/null 2>&1 || true
 
-    # Instala Docker se não existir
     if ! command -v docker >/dev/null 2>&1; then
         echo "▶ Instalando Docker..."
         apt-get update -y >/dev/null 2>&1
@@ -379,7 +401,6 @@ SYSCTL_HOST
         systemctl start docker
     fi
 
-    # Remove instalação anterior do container se existir
     docker rm -f xuione >/dev/null 2>&1 || true
 
     echo "▶ Baixando imagem oficial Ubuntu 20.04 e criando container xuione..."
@@ -405,6 +426,8 @@ SYSCTL_HOST
 
     docker exec xuione rm -f /tmp/xui_inner_install.sh
     docker cp xuione:/root/credentials.txt /root/credentials.txt
+    docker restart xuione >/dev/null
+    sleep 8
 fi
 
 echo ""
